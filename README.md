@@ -193,6 +193,10 @@ re-run; already-migrated meetings are skipped.
   re-run; already-migrated meetings are skipped.
 - **Rate limits** — both clients throttle requests and retry on `429`/`5xx` with
   exponential backoff (honoring `Retry-After`).
+- **Note-download retries** — if downloading a meeting keeps returning a `5xx` (or a
+  transport error) after those quick retries, the fetch is retried at a slower fixed
+  cadence (5 s, up to 5 times) so a transient server outage doesn't drop the meeting.
+  `4xx` responses are not retried.
 - **Large content** — transcripts and summaries are chunked to respect Notion's
   2000-character-per-text and 100-blocks-per-request limits.
 - **Attachment size** — single-part uploads are limited to 20 MB; a meeting whose raw

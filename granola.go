@@ -3,7 +3,9 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -12,14 +14,24 @@ import (
 
 const granolaBaseURL = "https://public-api.granola.ai/v1"
 
+// Note-download retry policy: in addition to the HTTP client's quick backoff retries,
+// a note that keeps returning a 5xx (or a transport error) is retried at this slower,
+// fixed cadence so a transient server outage doesn't drop the note from the migration.
+// Declared as vars so tests can shorten them.
+var (
+	granolaNoteRetryAttempts = 5
+	granolaNoteRetryDelay    = 5 * time.Second
+)
+
 type granolaClient struct {
-	apiKey string
-	http   *rateLimitedClient
+	apiKey  string
+	baseURL string
+	http    *rateLimitedClient
 }
 
 func newGranolaClient(apiKey string) *granolaClient {
 	// Sustained limit is 5 req/s; we stay comfortably under it.
-	return &granolaClient{apiKey: apiKey, http: newRateLimitedClient(300 * time.Millisecond)}
+	return &granolaClient{apiKey: apiKey, baseURL: granolaBaseURL, http: newRateLimitedClient(300 * time.Millisecond)}
 }
 
 func (g *granolaClient) headers() map[string]string {
@@ -116,7 +128,7 @@ func (g *granolaClient) listAllNotes(createdAfter string) ([]granolaNoteSummary,
 		if createdAfter != "" {
 			q.Set("created_after", createdAfter)
 		}
-		endpoint := fmt.Sprintf("%s/notes?%s", granolaBaseURL, q.Encode())
+		endpoint := fmt.Sprintf("%s/notes?%s", g.baseURL, q.Encode())
 
 		body, status, err := g.http.doJSON("GET", endpoint, g.headers(), nil)
 		if err != nil {
@@ -141,20 +153,38 @@ func (g *granolaClient) listAllNotes(createdAfter string) ([]granolaNoteSummary,
 
 // getNote fetches the full note including transcript. It returns both the decoded
 // struct and the raw response bytes (used verbatim for the JSON attachment).
+//
+// Server errors (5xx) and transport errors are retried a few times at a fixed delay
+// (granolaNoteRetryDelay) so a transient outage doesn't drop the note. Client errors
+// (4xx) are not retried.
 func (g *granolaClient) getNote(id string) (*granolaNote, []byte, error) {
-	endpoint := fmt.Sprintf("%s/notes/%s?include=transcript", granolaBaseURL, url.PathEscape(id))
-	body, status, err := g.http.doJSON("GET", endpoint, g.headers(), nil)
-	if err != nil {
-		return nil, nil, err
+	endpoint := fmt.Sprintf("%s/notes/%s?include=transcript", g.baseURL, url.PathEscape(id))
+	var lastErr error
+	for attempt := 0; attempt <= granolaNoteRetryAttempts; attempt++ {
+		if attempt > 0 {
+			log.Printf("get note %s: %v; retrying in %s (attempt %d/%d)", id, lastErr, granolaNoteRetryDelay, attempt, granolaNoteRetryAttempts)
+			time.Sleep(granolaNoteRetryDelay)
+		}
+
+		body, status, err := g.http.doJSON("GET", endpoint, g.headers(), nil)
+		switch {
+		case err != nil:
+			lastErr = err // transport error: retry
+			continue
+		case status >= 500:
+			lastErr = fmt.Errorf("HTTP %d: %s", status, truncate(strings.TrimSpace(string(body)), 300))
+			continue // server error: retry
+		case status != 200:
+			return nil, nil, fmt.Errorf("get note %s: HTTP %d: %s", id, status, truncate(string(body), 400))
+		}
+
+		var note granolaNote
+		if err := json.Unmarshal(body, &note); err != nil {
+			return nil, nil, fmt.Errorf("get note %s: decode: %w", id, err)
+		}
+		return &note, body, nil
 	}
-	if status != 200 {
-		return nil, nil, fmt.Errorf("get note %s: HTTP %d: %s", id, status, truncate(string(body), 400))
-	}
-	var note granolaNote
-	if err := json.Unmarshal(body, &note); err != nil {
-		return nil, nil, fmt.Errorf("get note %s: decode: %w", id, err)
-	}
-	return &note, body, nil
+	return nil, nil, fmt.Errorf("get note %s: failed after %d retries: %w", id, granolaNoteRetryAttempts, lastErr)
 }
 
 // ---- helpers ------------------------------------------------------------
