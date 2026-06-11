@@ -120,7 +120,7 @@ The value of `--save` is a **directory**. The tool creates it and writes everyth
 ```
 granola-backup/
   meetings.json    full backup (extracted fields + raw API response + notes); feeds --from-file
-  meetings.csv     complete export, one row per meeting (see below)
+  meetings.csv     metadata + note content, one row per meeting (see below)
   meetings-2.csv   only if the CSV would exceed 50 MB — see "split" below
   meetings/        one Markdown file per meeting (full page body)
     <Meeting title>.md
@@ -129,14 +129,14 @@ granola-backup/
 `--from-file` accepts either the directory (it reads `meetings.json` inside) or the
 JSON file path directly.
 
-The **CSV is a complete export**: besides the metadata columns (Title, Date,
-Attendees, Folders, Owner, Granola ID, Granola URL) it also includes `Summary`,
-`My Notes`, the full `Transcript`, and the entire `Raw JSON` response — every column in
-one row per meeting.
+The CSV carries the metadata columns (Title, Date, Attendees, Folders, Owner, Granola
+ID, Granola URL) plus the note content — `Summary`, `My Notes`, and the full
+`Transcript` — one row per meeting. The raw Granola JSON is **not** in the CSV; it's in
+`meetings.json` and in each Markdown page.
 
-Because that makes rows large, the CSV is **split into ~50 MB parts** when needed:
-`meetings.csv`, `meetings-2.csv`, `meetings-3.csv`, … Each part repeats the header row,
-so each is independently importable into Notion.
+Full transcripts can still make rows large, so the CSV is **split into ~50 MB parts**
+when needed: `meetings.csv`, `meetings-2.csv`, `meetings-3.csv`, … Each part repeats the
+header row, so each is independently importable into Notion.
 
 ### Manual import into Notion
 
@@ -158,9 +158,9 @@ Two reliable, documented paths (see [Notion: Import data](https://www.notion.com
 database, zip the two together and import the zip. (Plain CSV import puts everything in
 properties; it won't render page bodies — a Notion limitation.)
 
-> Note: very long values (a big transcript or raw JSON) may be truncated by Notion's
-> importer when placed in a property or code block. The authoritative, untruncated copy
-> is always `meetings.json`.
+> Note: very long values (a big transcript in a CSV cell, or the raw-JSON code block in
+> a Markdown page) may be truncated by Notion's importer. The authoritative, untruncated
+> copy is always `meetings.json`.
 
 The saved JSON file contains, per meeting: the extracted fields ("what gets migrated"
 above — title, date, attendees, folders, owner, summary, and the `me:`/`them:`

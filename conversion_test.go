@@ -346,8 +346,9 @@ func TestWriteImportFiles(t *testing.T) {
 	if !strings.Contains(col(rows[1], "Transcript"), "me: Hi.") || !strings.Contains(col(rows[1], "Transcript"), "them: Hello.") {
 		t.Errorf("Transcript column missing content: %q", col(rows[1], "Transcript"))
 	}
-	if !strings.Contains(col(rows[1], "Raw JSON"), "not_kickoff01") {
-		t.Errorf("Raw JSON column should contain the full response, got %q", col(rows[1], "Raw JSON"))
+	// The raw JSON is intentionally NOT a CSV column.
+	if indexOf(csvHeader, "Raw JSON") != -1 {
+		t.Errorf("CSV should not contain a Raw JSON column")
 	}
 
 	// Markdown: one file per meeting; filenames sanitized.

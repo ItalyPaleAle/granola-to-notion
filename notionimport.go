@@ -23,12 +23,13 @@ var maxCSVBytes int64 = 50 * 1000 * 1000 // 50 MB
 // zipping the pair lets Notion reconstruct the database with page bodies in one import.
 // See https://www.notion.com/help/import-data-into-notion
 
-// csvHeader: the first column becomes the page title on import. The CSV is a complete
-// export — it includes the full note content (summary, notes, transcript) and the raw
-// Granola JSON, not just the metadata columns.
+// csvHeader: the first column becomes the page title on import. The CSV includes the
+// note content (summary, notes, transcript) alongside the metadata columns. The raw
+// Granola JSON is intentionally excluded from the CSV (it lives in meetings.json and in
+// each Markdown page).
 var csvHeader = []string{
 	"Title", "Date", "Attendees", "Folders", "Owner", "Granola ID", "Granola URL",
-	"Summary", "My Notes", "Transcript", "Raw JSON",
+	"Summary", "My Notes", "Transcript",
 }
 
 // writeImportFiles writes the CSV (split into parts if it would exceed maxCSVBytes) and
@@ -133,7 +134,6 @@ func csvRow(r exportRecord) []string {
 		summary,
 		r.CustomNotes,
 		transcriptText(r.Transcript),
-		string(r.Raw),
 	}
 }
 
