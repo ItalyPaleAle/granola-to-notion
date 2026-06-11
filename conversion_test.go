@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/csv"
 	"encoding/json"
+	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -289,19 +292,19 @@ func TestWriteImportFiles(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	csvPath, mdDir, err := writeImportFiles(dir, records)
+	csvPaths, mdDir, err := writeImportFiles(dir, records)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if csvPath != filepath.Join(dir, exportCSVName) {
-		t.Errorf("unexpected csv path %q", csvPath)
+	if len(csvPaths) != 1 || csvPaths[0] != filepath.Join(dir, exportCSVName) {
+		t.Errorf("unexpected csv paths %v", csvPaths)
 	}
 	if mdDir != filepath.Join(dir, exportMDDirName) {
 		t.Errorf("unexpected md dir %q (should share stem with csv)", mdDir)
 	}
 
 	// CSV: header + 2 rows, first column is the title, last columns carry full content.
-	f, err := os.Open(csvPath)
+	f, err := os.Open(csvPaths[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,6 +371,114 @@ func TestWriteImportFiles(t *testing.T) {
 			t.Errorf("meeting markdown missing %q", want)
 		}
 	}
+}
+
+func TestWriteCSVSplitsBySize(t *testing.T) {
+	old := maxCSVBytes
+	maxCSVBytes = 4000 // small cap to force splitting
+	defer func() { maxCSVBytes = old }()
+
+	var records []exportRecord
+	for i := 0; i < 12; i++ {
+		records = append(records, exportRecord{
+			ID:          fmt.Sprintf("not_%03d", i),
+			Title:       fmt.Sprintf("Meeting %03d", i),
+			SummaryText: strings.Repeat("x", 500),
+		})
+	}
+
+	base := filepath.Join(t.TempDir(), "meetings.csv")
+	paths, err := writeCSV(base, records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) < 2 {
+		t.Fatalf("expected the CSV to split into multiple parts, got %d", len(paths))
+	}
+	if paths[0] != base {
+		t.Errorf("first part should keep the base name, got %q", paths[0])
+	}
+
+	idCol := indexOf(csvHeader, "Granola ID")
+	seen := map[string]bool{}
+	total := 0
+	for pi, p := range paths {
+		want := base
+		if pi > 0 {
+			want = fmt.Sprintf("%s-%d.csv", strings.TrimSuffix(base, ".csv"), pi+1)
+		}
+		if p != want {
+			t.Errorf("part %d path = %q, want %q", pi+1, p, want)
+		}
+		info, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := readCSVFile(t, p)
+		if len(rows) == 0 || strings.Join(rows[0], ",") != strings.Join(csvHeader, ",") {
+			t.Errorf("part %s missing header row", p)
+			continue
+		}
+		data := rows[1:]
+		total += len(data)
+		if len(data) > 1 && info.Size() > maxCSVBytes {
+			t.Errorf("part %s is %d bytes, exceeds cap %d", p, info.Size(), maxCSVBytes)
+		}
+		for _, r := range data {
+			seen[r[idCol]] = true
+		}
+	}
+	if total != len(records) {
+		t.Errorf("rows across parts = %d, want %d", total, len(records))
+	}
+	if len(seen) != len(records) {
+		t.Errorf("distinct meetings across parts = %d, want %d", len(seen), len(records))
+	}
+}
+
+func TestReportFailures(t *testing.T) {
+	var buf bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(old)
+
+	err := reportFailures([]failedMeeting{
+		{id: "not_a", title: "Alpha"},
+		{id: "not_b", title: ""}, // untitled
+	}, "download")
+
+	if err == nil || err.Error() != "2 meeting(s) failed to download" {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	out := buf.String()
+	for _, want := range []string{"2 meeting(s) failed to download:", "not_a — Alpha", "not_b — (untitled)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log output missing %q; got:\n%s", want, out)
+		}
+	}
+}
+
+func readCSVFile(t *testing.T, path string) [][]string {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	rows, err := csv.NewReader(f).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+func indexOf(ss []string, want string) int {
+	for i, s := range ss {
+		if s == want {
+			return i
+		}
+	}
+	return -1
 }
 
 func mustJSON(t *testing.T, v any) string {

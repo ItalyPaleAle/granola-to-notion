@@ -121,6 +121,7 @@ The value of `--save` is a **directory**. The tool creates it and writes everyth
 granola-backup/
   meetings.json    full backup (extracted fields + raw API response + notes); feeds --from-file
   meetings.csv     complete export, one row per meeting (see below)
+  meetings-2.csv   only if the CSV would exceed 50 MB — see "split" below
   meetings/        one Markdown file per meeting (full page body)
     <Meeting title>.md
 ```
@@ -133,6 +134,10 @@ Attendees, Folders, Owner, Granola ID, Granola URL) it also includes `Summary`,
 `My Notes`, the full `Transcript`, and the entire `Raw JSON` response — every column in
 one row per meeting.
 
+Because that makes rows large, the CSV is **split into ~50 MB parts** when needed:
+`meetings.csv`, `meetings-2.csv`, `meetings-3.csv`, … Each part repeats the header row,
+so each is independently importable into Notion.
+
 ### Manual import into Notion
 
 Two reliable, documented paths (see [Notion: Import data](https://www.notion.com/help/import-data-into-notion)):
@@ -141,7 +146,9 @@ Two reliable, documented paths (see [Notion: Import data](https://www.notion.com
   database where every meeting is a row with all of its content in columns. The first
   column is the title. After import you can switch the `Date` column to a Date property
   and `Attendees`/`Folders` to Multi-select (Notion splits comma-separated values into
-  options).
+  options). If the export was split (`meetings-2.csv`, …), import the first part to
+  create the database, then use Notion's **Merge with CSV** on that database for each
+  remaining part.
 - **Pages with rendered bodies** — **Import → Markdown**, and select the `.md` files in
   the `meetings/` folder. Each becomes a page with the notes, summary, transcript and
   raw JSON laid out as formatted blocks rather than packed into table cells.

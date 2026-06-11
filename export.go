@@ -97,7 +97,7 @@ func runSave(c config) error {
 	log.Printf("Found %d note(s) in Granola", len(summaries))
 
 	var records []exportRecord
-	failed := 0
+	var failures []failedMeeting
 	for i, s := range summaries {
 		if c.limit > 0 && i >= c.limit {
 			log.Printf("Reached --limit=%d; stopping", c.limit)
@@ -107,7 +107,7 @@ func runSave(c config) error {
 		note, raw, err := g.getNote(s.ID)
 		if err != nil {
 			log.Printf("%s FAILED to fetch %s: %v", tag, s.ID, err)
-			failed++
+			failures = append(failures, failedMeeting{s.ID, summaryTitle(s)})
 			continue
 		}
 		custom := ""
@@ -138,17 +138,24 @@ func runSave(c config) error {
 	log.Printf("Wrote %d meeting(s) to %s", len(records), jsonPath)
 
 	// Notion-importable artifacts: a complete CSV and a folder of Markdown page bodies.
-	csvPath, mdDir, err := writeImportFiles(c.saveDir, records)
+	csvPaths, mdDir, err := writeImportFiles(c.saveDir, records)
 	if err != nil {
 		return fmt.Errorf("write Notion import files: %w", err)
 	}
-	log.Printf("Wrote Notion CSV (full export): %s", csvPath)
+	if len(csvPaths) == 1 {
+		log.Printf("Wrote Notion CSV (full export): %s", csvPaths[0])
+	} else {
+		log.Printf("Wrote Notion CSV (full export) split into %d parts (each ≤ %d MB):", len(csvPaths), maxCSVBytes/(1000*1000))
+		for _, p := range csvPaths {
+			log.Printf("  - %s", p)
+		}
+	}
 	log.Printf("Wrote %d Markdown page(s) for import: %s%c", len(records), mdDir, os.PathSeparator)
 
 	log.Printf("Tip: migrate via API later with  --from-file %s", c.saveDir)
 	log.Printf("Tip: or import manually — see the README for CSV / Markdown import steps")
-	if failed > 0 {
-		return fmt.Errorf("%d meeting(s) failed to download", failed)
+	if len(failures) > 0 {
+		return reportFailures(failures, "download")
 	}
 	return nil
 }

@@ -195,10 +195,30 @@ func itemsFromLive(g *granolaClient, summaries []granolaNoteSummary, localNotes 
 	return items
 }
 
+// failedMeeting records a meeting that couldn't be processed, for the end-of-run report.
+type failedMeeting struct {
+	id    string
+	title string
+}
+
+// reportFailures logs the failed meetings (id + title) and returns a summary error.
+func reportFailures(failures []failedMeeting, action string) error {
+	log.Printf("%d meeting(s) failed to %s:", len(failures), action)
+	for _, f := range failures {
+		title := f.title
+		if title == "" {
+			title = "(untitled)"
+		}
+		log.Printf("  - %s — %s", f.id, title)
+	}
+	return fmt.Errorf("%d meeting(s) failed to %s", len(failures), action)
+}
+
 // migrateItems runs deduplication and migration over the items, shared by the live and
 // from-file paths.
 func migrateItems(n *notionClient, dataSourceID string, items []migrateItem, c config) error {
-	created, skipped, failed := 0, 0, 0
+	created, skipped := 0, 0
+	var failures []failedMeeting
 	for i, it := range items {
 		if c.limit > 0 && i >= c.limit {
 			log.Printf("Reached --limit=%d; stopping", c.limit)
@@ -211,7 +231,7 @@ func migrateItems(n *notionClient, dataSourceID string, items []migrateItem, c c
 			existing, err := n.findPageByGranolaID(dataSourceID, it.granolaID)
 			if err != nil {
 				log.Printf("%s dedup query failed for %s: %v", tag, it.granolaID, err)
-				failed++
+				failures = append(failures, failedMeeting{it.granolaID, it.title})
 				continue
 			}
 			if existing != "" {
@@ -227,7 +247,7 @@ func migrateItems(n *notionClient, dataSourceID string, items []migrateItem, c c
 				}
 				if err := n.archivePage(existing); err != nil {
 					log.Printf("%s archive of existing page failed: %v", tag, err)
-					failed++
+					failures = append(failures, failedMeeting{it.granolaID, it.title})
 					continue
 				}
 			}
@@ -242,21 +262,21 @@ func migrateItems(n *notionClient, dataSourceID string, items []migrateItem, c c
 		note, raw, custom, err := it.load()
 		if err != nil {
 			log.Printf("%s FAILED to load %s: %v", tag, it.granolaID, err)
-			failed++
+			failures = append(failures, failedMeeting{it.granolaID, it.title})
 			continue
 		}
 		if err := migrateLoaded(n, dataSourceID, note, raw, custom); err != nil {
 			log.Printf("%s FAILED: %s — %s: %v", tag, it.granolaID, it.title, err)
-			failed++
+			failures = append(failures, failedMeeting{it.granolaID, it.title})
 			continue
 		}
 		log.Printf("%s migrated: %s — %s", tag, it.granolaID, it.title)
 		created++
 	}
 
-	log.Printf("Done. created=%d skipped=%d failed=%d", created, skipped, failed)
-	if failed > 0 {
-		return fmt.Errorf("%d meeting(s) failed to migrate", failed)
+	log.Printf("Done. created=%d skipped=%d failed=%d", created, skipped, len(failures))
+	if len(failures) > 0 {
+		return reportFailures(failures, "migrate")
 	}
 	return nil
 }
